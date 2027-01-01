@@ -1,0 +1,406 @@
+#!/usr/bin/python3 -I
+"""UncapPOP! — inspect a Pop!_OS CPU frequency ceiling and request one profile refresh."""
+# SPDX-License-Identifier: MIT
+import argparse
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import time
+
+VERSION = "0.1.4"
+ROOT = Path("/")
+DAEMON = "com.system76.PowerDaemon"
+OBJECT = "/com/system76/PowerDaemon"
+TEMP_LIMIT = 80_000  # conservative precondition in millidegrees C
+SETTLE = 1.0
+CONFIRM = (
+    "A deliberate CPU limit can look the same. Continue only if this cap is unintended.\n"
+    "This requests Balanced, then Performance. Save your work and stay on AC.\n"
+    "The screen or keyboard may dim. An interruption may leave Balanced selected."
+)
+
+
+def read(path):
+    """Unavailable or malformed sensor data must never be interpreted as zero."""
+    try:
+        return path.read_text(encoding="utf-8").strip() or None
+    except (OSError, UnicodeError):
+        return None
+
+
+def number(path):
+    value = read(path)
+    return int(value) if value and re.fullmatch(r"[0-9]{1,12}", value) else None
+
+
+def cpu_set(value):
+    # CPU lists in Linux sysfs are either comma-separated ranges or space-separated.
+    if not value or not re.fullmatch(r"\d+(-\d+)?([ ,]+\d+(-\d+)?)*", value):
+        return frozenset()
+    result = set()
+    for token in re.split("[ ,]+", value):
+        first, _, last = token.partition("-")
+        low, high = int(first), int(last or first)
+        if not 0 <= low <= high < 65536:
+            return frozenset()
+        result.update(range(low, high + 1))
+    return frozenset(result)
+
+
+def release(root):
+    text = read(root / "etc/os-release") or read(root / "usr/lib/os-release") or ""
+    fields = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key in ("ID", "PRETTY_NAME", "VERSION_ID"):
+            fields[key] = value.strip("\"'")
+    return fields
+
+
+def model(root):
+    for line in (read(root / "proc/cpuinfo") or "").splitlines():
+        key, _, value = line.partition(":")
+        if key.strip() == "model name":
+            return value.strip()
+    return None
+
+
+def mains(sysdir):
+    readings = []
+    discharging = False
+    for supply in (sysdir / "class/power_supply").glob("*"):
+        kind = read(supply / "type")
+        if read(supply / "scope") == "Device":
+            continue
+        if kind == "Mains":
+            readings.append(number(supply / "online"))
+        elif kind == "Battery" and read(supply / "status") == "Discharging":
+            discharging = True
+    if 1 in readings:
+        return None if discharging else True
+    if discharging or (readings and all(v == 0 for v in readings)):
+        return False
+    return None
+
+
+def temperature(sysdir, packages):
+    """Return the hottest package and the preflight threshold, or fail closed."""
+    temps = {}
+    limit = TEMP_LIMIT
+    for hw in (sysdir / "class/hwmon").glob("hwmon*"):
+        if read(hw / "name") != "coretemp":
+            continue
+        for label in hw.glob("temp*_label"):
+            match = re.fullmatch(r"Package id (\d+)", read(label) or "")
+            if not match:
+                continue
+            prefix = label.name.removesuffix("label")
+            value = number(hw / (prefix + "input"))
+            if value is None or not 0 < value <= 130000:
+                return None, limit
+            for suffix in ("max", "crit"):
+                threshold = number(hw / (prefix + suffix))
+                if threshold and threshold > 10000:
+                    limit = min(limit, threshold - 10000)
+            package = int(match[1])
+            temps[package] = max(temps.get(package, 0), value)
+    if not temps or set(temps) != packages:
+        return None, limit
+    return max(temps.values()), limit
+
+
+class PowerError(Exception):
+    """The daemon did not confirm the request."""
+
+
+class Power:
+    """No shell, privilege escalation, service activation or sysfs writes."""
+
+    def call(self, method):
+        if method not in {"GetProfile", "Balanced", "Performance"}:
+            raise ValueError("Unknown profile operation")
+        cmd = ["/usr/bin/busctl", "--system", "--auto-start=no",
+               "--allow-interactive-authorization=no", "--timeout=6s", "--json=short",
+               "call", DAEMON, OBJECT, DAEMON, method]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=8,
+                                    check=True, stdin=subprocess.DEVNULL)
+            if method == "GetProfile":
+                reply = json.loads(result.stdout)
+                if reply.get("type") == "s" and reply["data"] in (
+                    ["Balanced"], ["Performance"], ["Battery"]
+                ):
+                    return reply["data"][0]
+                raise ValueError("Unexpected power profile")
+        except (OSError, subprocess.SubprocessError, ValueError, AttributeError, KeyError) as e:
+            raise PowerError(f"System76 Power did not confirm {method}.") from e
+
+    def current(self):
+        try:
+            return self.call("GetProfile")
+        except PowerError:
+            return None
+
+
+@dataclass(frozen=True)
+class Policy:
+    name: str
+    cpus: frozenset
+    driver: str | None
+    base: int | None
+    limit: int | None
+    maximum: int | None
+    firmware: int | None
+
+    @classmethod
+    def load(cls, path):
+        bios = path / "bios_limit"
+        return cls(path.name, cpu_set(read(path / "affected_cpus")),
+                   read(path / "scaling_driver"), number(path / "base_frequency"),
+                   number(path / "scaling_max_freq"), number(path / "cpuinfo_max_freq"),
+                   (number(bios) or 0) if bios.exists() else None)
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    system: str | None
+    os_id: str | None
+    cpu: str | None
+    online: frozenset
+    policies: tuple
+    profile: str | None
+    ac: bool | None
+    temp: int | None
+    threshold: int
+    no_turbo: int | None
+    max_pct: int | None
+    pstate: str | None
+
+    def common(self, field):
+        values = {getattr(p, field) for p in self.policies}
+        return next(iter(values)) if len(values) == 1 else None
+
+    def hardware(self):
+        return (self.system, self.os_id, self.cpu, self.online,
+                tuple((p.name, p.cpus, p.driver, p.base, p.maximum, p.firmware)
+                      for p in self.policies))
+
+    def diagnose(self):
+        if self.os_id != "pop":
+            return "blocked", "Repair is available on Pop!_OS only."
+        if not self.policies or not self.online:
+            return "unknown", "CPU frequency policies are unavailable."
+        covered = set()
+        for p in self.policies:
+            if not p.cpus or covered.intersection(p.cpus):
+                return "unknown", "CPU policy coverage is incomplete or overlapping."
+            covered.update(p.cpus)
+        if covered != self.online:
+            return "unknown", "Some online CPUs are missing from the policy data."
+        if self.common("driver") != "intel_pstate" or self.pstate != "active":
+            return "blocked", "Repair requires the active intel_pstate driver."
+        if self.no_turbo is None or self.max_pct is None:
+            return "unknown", "Intel Turbo or performance controls are unreadable."
+        if self.no_turbo != 0 or self.max_pct != 100:
+            return "blocked", "Turbo is disabled or the Intel performance limit is set below 100%."
+        if any(not p.maximum or not p.limit or p.limit > p.maximum for p in self.policies):
+            return "unknown", "CPU frequency data is missing or inconsistent."
+        if any(p.firmware is not None and p.firmware < p.maximum for p in self.policies):
+            return "blocked", "A firmware limit may be active. Leave it in place."
+        if all(p.limit == p.maximum for p in self.policies):
+            return "ok", "No profile cap detected."
+        base, ceiling = self.common("base"), self.common("maximum")
+        if not base or not ceiling or not 0 < base < ceiling or self.common("limit") != base:
+            return "blocked", "The limits do not match a uniform base-frequency cap."
+        if self.profile is None:
+            return "unknown", "The System76 power profile is unavailable."
+        if self.profile != "Performance":
+            return "blocked", "A lower ceiling can be intentional outside Performance mode."
+        reason = self.safety_issue()
+        if reason:
+            return "blocked", reason
+        return "candidate", "All CPU policies are capped at base frequency in Performance mode."
+
+    def safety_issue(self):
+        if self.ac is not True:
+            return "External power is disconnected or cannot be verified."
+        if self.temp is None:
+            return "A CPU package temperature could not be verified."
+        if self.temp >= self.threshold:
+            return f"Allow the CPU to cool below {self.threshold / 1000:g} °C first."
+        return None
+
+    def report(self, action="checked", detail=""):
+        state, message = self.diagnose()
+        return dict(version=VERSION, state=state, message=message, action=action,
+                    detail=detail, os=self.system, cpu=self.cpu, profile=self.profile,
+                    ac=self.ac, temperature_c=self.temp / 1000 if self.temp is not None else None,
+                    base_khz=self.common("base"), limit_khz=self.common("limit"),
+                    max_khz=self.common("maximum"), policy_count=len(self.policies),
+                    driver=self.common("driver"), no_turbo=self.no_turbo,
+                    max_perf_pct=self.max_pct,
+                    policies=[dict(name=p.name, base_khz=p.base, limit_khz=p.limit,
+                                   max_khz=p.maximum) for p in self.policies])
+
+
+def inspect(power, root=ROOT):
+    info = release(root)
+    sysdir = root / "sys"
+    cpu = sysdir / "devices/system/cpu"
+    online = cpu_set(read(cpu / "online"))
+    policies = tuple(Policy.load(d) for d in sorted((cpu / "cpufreq").glob("policy[0-9]*")))
+    pkg = {number(cpu / f"cpu{i}/topology/physical_package_id") for i in online}
+    driver = cpu / "intel_pstate"
+    profile = power.current() if info.get("ID") == "pop" else None
+    temp, threshold = temperature(sysdir, pkg)
+    return Snapshot(info.get("PRETTY_NAME"), info.get("ID"), model(root), online,
+                    policies, profile, mains(sysdir), temp, threshold,
+                    number(driver / "no_turbo"), number(driver / "max_perf_pct"),
+                    read(driver / "status"))
+
+
+def transition_ok(reference, current):
+    """Only the selected profile and the known limiting frequency may change."""
+    return (reference.hardware() == current.hardware()
+            and current.pstate == "active" and current.no_turbo == 0
+            and current.max_pct == 100 and not current.safety_issue()
+            and current.common("limit") in (reference.common("base"),
+                                            reference.common("maximum")))
+
+
+def repair(first, sample, power, pause=time.sleep):
+    """Run after confirmation. No retry and no coercion if conditions change."""
+    if first.diagnose()[0] != "candidate":
+        return first.report("refused", "No profile change was requested.")
+    pause(SETTLE)
+    ready = sample()
+    if ready.diagnose()[0] != "candidate" or not transition_ok(first, ready):
+        return ready.report("refused", "The initial conditions changed. Nothing was requested.")
+    try:
+        power.call("Balanced")
+        pause(SETTLE)
+        mid = sample()
+        if mid.profile != "Balanced" or not transition_ok(first, mid):
+            reason = mid.safety_issue() or "The active profile or CPU configuration changed."
+            return mid.report("failed", f"{reason} Stopped after requesting Balanced. "
+                              "Check the current profile in the system menu.")
+        power.call("Performance")
+        pause(SETTLE)
+        final = sample()
+    except (PowerError, KeyboardInterrupt) as error:
+        # A failed/interrupting D-Bus reply does not establish the actual profile.
+        detail = str(error) if isinstance(error, PowerError) else "Interrupted."
+        return sample().report("failed", detail + " The profile may have changed. "
+                               "Check the system menu before continuing.")
+    if (final.profile == "Performance" and transition_ok(first, final)
+            and final.diagnose()[0] == "ok"):
+        return final.report("restored", "Verified the full ceiling after Balanced → Performance.")
+    return final.report("failed", "Could not verify restoration. No further attempts will be made. "
+                        "Check the power profile and CPU settings.")
+
+
+def request(first, sample, power, *, yes=False, dry_run=False, machine=False):
+    if dry_run:
+        detail = ("Would recheck the limit, then request Balanced → Performance if still eligible."
+                  if first.diagnose()[0] == "candidate" else "No profile change would be requested.")
+        return first.report("unchanged", "Dry run. " + detail)
+    if first.diagnose()[0] != "candidate":
+        return first.report("refused", "No profile change was requested.")
+    if not yes:
+        if machine or not sys.stdin.isatty():
+            return first.report("refused", "Explicit confirmation required. Review the check first.")
+        print(pretty(first.report()))
+        print(CONFIRM)
+        try:
+            if input("Type REPAIR to proceed: ").strip() != "REPAIR":
+                return first.report("refused", "Cancelled. No changes made.")
+        except (EOFError, KeyboardInterrupt):
+            return first.report("refused", "Cancelled. No changes made.")
+    # A local abstract socket has no on-disk state and goes away on process exit.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as lock:
+        try:
+            lock.bind(b"\0uncappop-profile-repair-v1")
+        except OSError:
+            return first.report("refused", "Another repair may be active. No changes requested.")
+        return repair(first, sample, power)
+
+
+def ghz(khz):
+    return f"{khz / 1_000_000:.2f} GHz" if khz else "unavailable or mixed"
+
+
+def pretty(data):
+    ac = {True: "AC", False: "Battery / offline", None: "unverified power"}[data["ac"]]
+    temp = data["temperature_c"]
+    heat = f"{temp:g} °C" if temp is not None else "unavailable"
+    status = data["action"] if data["action"] != "checked" else data["state"]
+    lines = [f"UncapPOP!  {VERSION}   /   {status.upper()}", "",
+             data["cpu"] or "Unknown processor",
+             f"{data['os'] or 'Unknown OS'}  ·  {data['profile'] or 'unknown profile'}  ·  {ac}",
+             f"Driver      {data['driver'] or 'unknown or mixed'}    CPU package  {heat}",
+             f"Base        {ghz(data['base_khz'])}",
+             f"Ceiling     {ghz(data['limit_khz'])}    ({data['policy_count']} policies)",
+             f"Maximum     {ghz(data['max_khz'])}"]
+    if data["limit_khz"] is None or data["max_khz"] is None:
+        for p in data["policies"]:
+            lines.append(f"  {p['name']}   {ghz(p['limit_khz'])} / {ghz(p['max_khz'])}")
+    lines.extend(["", data["message"]])
+    if data["detail"]:
+        lines.append(data["detail"])
+    if data["action"] == "checked" and data["state"] == "candidate":
+        lines.append("If unintended, preview with: uncappop repair --dry-run")
+    return "\n".join(lines)
+
+
+def exit_code(data):
+    if data["action"] == "failed":
+        return 3
+    if data["action"] == "refused":
+        return 2
+    return {"ok": 0, "candidate": 1, "unknown": 2, "blocked": 2}[data["state"]]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="uncappop", allow_abbrev=False,
+        description="UncapPOP! checks CPU policy ceilings. Running without arguments is read-only.")
+    parser.add_argument("command", choices=("check", "repair", "gui"), nargs="?", default="check")
+    parser.add_argument("--version", action="version", version=f"UncapPOP! {VERSION}")
+    parser.add_argument("--json", action="store_true", help="print a JSON report without prompting")
+    flags = parser.add_mutually_exclusive_group()
+    flags.add_argument("--dry-run", action="store_true", help="preview a repair without changes")
+    flags.add_argument("--yes", action="store_true", help="confirm an eligible one-time repair")
+    args = parser.parse_args(argv)
+    if args.command != "repair" and (args.yes or args.dry_run):
+        parser.error("--yes and --dry-run are only for repair")
+    if args.command == "gui":
+        if args.json:
+            parser.error("gui does not accept --json")
+        desktop = Path(__file__).resolve().with_name("desktop.py")
+        if not desktop.is_file():
+            parser.error("desktop.py is missing. Download the complete project for the GUI.")
+        os.execv("/usr/bin/python3", ["python3", "-I", str(desktop)])
+    power = Power()
+
+    def sample():
+        return inspect(power)
+
+    first = sample()
+    if args.command == "repair":
+        data = request(first, sample, power, yes=args.yes,
+                       dry_run=args.dry_run, machine=args.json)
+    else:
+        data = first.report()
+    print(json.dumps(data, sort_keys=True) if args.json else pretty(data))
+    return exit_code(data)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
