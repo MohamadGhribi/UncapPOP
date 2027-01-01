@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">UncapPOP!</title>
+  <defs>
+    <linearGradient id="jade" x1="0" y1="0" x2="0.92" y2="1">
+      <stop stop-color="#83fff0"/>
+      <stop offset="1" stop-color="#21d6c4"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="1" x2=".72" y2="0">
+      <stop stop-color="#ffb542"/>
+      <stop offset="1" stop-color="#ffe079"/>
+    </linearGradient>
+    <linearGradient id="plate" x1="0.15" y1="0" x2="0.8" y2="1">
+      <stop stop-color="#153548"/>
+      <stop offset="1" stop-color="#081420"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#plate)"/>
+  <g>
+    <g stroke="url(#jade)" stroke-linecap="round" stroke-width="14">
+      <path d="M84 29v20 M126 29v20 M29 84h20 M29 126h20 M29 168h20
+               M84 207v20 M126 207v20 M168 207v20 M207 130h20 M207 172h20"/>
+      <path d="M127 52H79Q52 52 52 79v98q0 27 27 27h98q27 0 27-27v-47"
+            fill="#0c2131" stroke-width="18"/>
+    </g>
+    <path d="M84 148l30-30 20 20 76-76 M168 58h46v46"
+          fill="none" stroke="url(#gold)" stroke-width="18" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+</svg>

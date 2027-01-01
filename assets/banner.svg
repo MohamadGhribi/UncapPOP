@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-labelledby="title subtitle">
+  <title id="title">UncapPOP!</title>
+  <defs>
+    <linearGradient id="jade" x1="0" y1="0" x2="0.92" y2="1">
+      <stop stop-color="#83fff0"/>
+      <stop offset="1" stop-color="#21d6c4"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="1" x2=".72" y2="0">
+      <stop stop-color="#ffb542"/>
+      <stop offset="1" stop-color="#ffe079"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="1" y2=".3">
+      <stop stop-color="#091422"/>
+      <stop offset="1" stop-color="#102539"/>
+    </linearGradient>
+    <radialGradient id="aura">
+      <stop stop-color="#19cab7" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#0b3f49" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="vias" width="21" height="21" patternUnits="userSpaceOnUse">
+      <circle r="1.25" cx="3" cy="3" fill="#66e9de" opacity=".18"/>
+    </pattern>
+    <clipPath id="edge"><rect width="1280" height="360" rx="28"/></clipPath>
+  </defs>
+  <g clip-path="url(#edge)">
+    <rect width="1280" height="360" fill="url(#ink)"/>
+    <ellipse cx="1064" cy="178" rx="357" ry="356" fill="url(#aura)"/>
+    <rect x="884" width="396" height="360" fill="url(#vias)"/>
+    <!-- Signal traces meet the pins of the open chip. -->
+    <g transform="translate(944 52)">
+      <g fill="none" stroke="#4fd9d4" stroke-opacity=".34" stroke-width="2.5" stroke-linejoin="round">
+        <path d="M84 29V5L19-60 M126 29v-89 M29 84h-35l-48-48v-57 M29 126h-66
+                 M29 168h-40l-42 42v58 M84 227v27l-58 58 M126 227v94 M168 227v23l62 62
+                 M227 130h29l49-49h44 M227 172h42l48 48h29"/>
+        <path d="M-26-60v61l44 44 M292 312v-73l-27-27 M21 204v32l-82 82 M298 130h51"/>
+        <g stroke-opacity=".6" fill="#0e2637" stroke-width="3">
+          <circle cx="-37" cy="126" r="5"/><circle cx="-54" cy="-21" r="5"/>
+          <circle cx="-53" cy="268" r="5"/><circle cx="18" cy="45" r="5"/>
+          <circle cx="265" cy="212" r="5"/><circle cx="21" cy="204" r="5"/>
+          <circle cx="298" cy="130" r="5"/>
+        </g>
+      </g>
+      <path d="M238 38l51-51h55 M238 70l80-80" fill="none" stroke="#ffd973" stroke-width="2.5" opacity=".5"/>
+      <circle cx="238" cy="38" r="5" fill="#ffd973"/>
+    <g stroke="url(#jade)" stroke-linecap="round" stroke-width="14">
+      <path d="M84 29v20 M126 29v20 M29 84h20 M29 126h20 M29 168h20
+               M84 207v20 M126 207v20 M168 207v20 M207 130h20 M207 172h20"/>
+      <path d="M127 52H79Q52 52 52 79v98q0 27 27 27h98q27 0 27-27v-47"
+            fill="#0c2131" stroke-width="18"/>
+    </g>
+    <path d="M84 148l30-30 20 20 76-76 M168 58h46v46"
+          fill="none" stroke="url(#gold)" stroke-width="18" stroke-linejoin="round" stroke-linecap="round"/>
+    </g>
+    <!-- Hand-drawn wordmark with a single-storey a and geometric bowls. -->
+    <g transform="translate(80 75) scale(1.04)" fill="#f2faff" fill-rule="evenodd">
+      <path d="M0 0h22v62c0 16 7 24 20 24s20-8 20-24V0h22v63c0 28-16 43-42 43S0 91 0 63Z"/>
+      <path d="M97 29h20v10c5-8 13-12 23-12 18 0 28 12 28 32v45h-21V62c0-11-5-17-14-17-10 0-15 7-15 18v41H97Z"/>
+      <path d="M250 48l-18 9c-3-8-8-12-16-12-11 0-19 9-19 22 0 12 8 21 19 21 8 0 14-4 17-12l17 9c-6 13-18 21-34 21-23 0-40-16-40-39 0-24 17-40 40-40 16 0 28 8 34 21Z"/>
+      <path d="M313 29h21v75h-21v-9c-5 7-13 11-23 11-20 0-35-16-35-39 0-24 15-40 35-40 10 0 18 4 23 11Zm-19 16c-11 0-18 9-18 22 0 12 7 21 18 21s19-9 19-21c0-13-8-22-19-22Z"/>
+      <path d="M347 29h21v9c5-7 13-11 23-11 20 0 35 16 35 40 0 23-15 39-35 39-10 0-18-4-23-11v35h-21Zm40 16c-11 0-19 9-19 22 0 12 8 21 19 21s18-9 18-21c0-13-7-22-18-22Z"/>
+      <g fill="#55eed8">
+        <path d="M438 0h40c24 0 39 13 39 35s-15 35-39 35h-18v34h-22Zm22 19v32h17c11 0 18-5 18-16s-7-16-18-16Z"/>
+        <path d="M578-2c31 0 54 23 54 54s-23 54-54 54-54-23-54-54 23-54 54-54Zm0 20c-18 0-31 14-31 34s13 34 31 34 31-14 31-34-13-34-31-34Z"/>
+        <path d="M644 0h40c24 0 39 13 39 35s-15 35-39 35h-18v34h-22Zm22 19v32h17c11 0 18-5 18-16s-7-16-18-16Z"/>
+      </g>
+      <path fill="#ffdb72" d="M732 0h25l-4 70h-17Z M757 93a12.5 12.5 0 1 1-25 0 12.5 12.5 0 1 1 25 0Z"/>
+    </g>
+    <text id="subtitle" x="81" y="283" fill="#c7dce7" font-family="DejaVu Sans, Arial, sans-serif" font-size="46" font-weight="400">CPU limit checks for Pop!_OS</text>
+  </g>
+</svg>
